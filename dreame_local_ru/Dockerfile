@@ -11,5 +11,5 @@ RUN mkdir /tmp/upstream && curl -fsSL https://github.com/dwyschka/Dreame-local/a
  && rm -rf /app/certs /tmp/upstream /tmp/russian-ui.patch \
  && sed -i 's@str(HERE / "certs" / "server_chain.pem")@"/ssl/dreame-local/server_chain.pem"@; s@str(HERE / "certs" / "server.key")@"/ssl/dreame-local/server.key"@' /app/main.py
 COPY run.sh /run.sh
-RUN chmod a+x /run.sh
+RUN sed -i 's/\r$//' /run.sh && chmod a+x /run.sh
 CMD [ "/run.sh" ]
