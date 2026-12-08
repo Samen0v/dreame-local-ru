@@ -1,0 +1,44 @@
+--- a/dreame_local/app/web.py
++++ b/dreame_local/app/web.py
+@@ -55,6 +55,7 @@
+   <select id="water"><option value="">Подача воды…</option><option value="low">Низкая</option><option value="medium">Средняя</option><option value="high">Высокая</option></select>
+   <select id="mode"><option value="">Тип уборки…</option><option value="sweeping">Сухая</option><option value="mopping">Влажная</option><option value="sweeping_and_mopping">Сухая и влажная</option><option value="mopping_after_sweeping">Влажная после сухой</option></select>
+ </div>
++<div class="row"><label for="volume">Громкость голоса, %</label><input id="volume" type="number" min="0" max="100" step="1" style="width:5em"><button id="setvolume">Установить громкость</button></div>
+ <div class="row"><button id="refresh">Обновить</button>
+ <button id="mapreq">Запросить карту</button>
+ <button id="mapcheck">Проверить карту</button>
+@@ -81,6 +82,8 @@
+     ].join('');
+     if(s.suction) document.getElementById('suction').value = s.suction;
+     if(s.water) document.getElementById('water').value = s.water;
++    const volume = s.props && s.props.VOLUME;
++    if (Number.isInteger(volume) && document.activeElement !== document.getElementById('volume')) document.getElementById('volume').value = volume;
+     const group = s.props && s.props.CLEANING_MODE;
+     if (Number.isInteger(group) && group >= 256) {
+       const bits = group & 3;
+@@ -116,6 +119,24 @@
+     if (!result.ok) alert('Команда не выполнена: ' + (result.error || 'нет ответа'));
+     setTimeout(tick,500); };
+ }
++document.getElementById('setvolume').onclick=async()=>{
++  const output=document.getElementById('result');
++  const input=document.getElementById('volume');
++  const value=Number(input.value);
++  if(input.value.trim()==='' || !Number.isInteger(value) || value<0 || value>100){output.textContent='Укажите громкость от 0 до 100.';return;}
++  try {
++    const result=await j('api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({set:'VOLUME',value})});
++    output.textContent=result.ok?'Громкость установлена: '+value+' %':'Громкость не изменена: '+(result.error||'нет ответа');
++    if(result.ok) await readVolume();
++  } catch(e){output.textContent='Ошибка связи с локальным сервером';}
++};
++async function readVolume(){
++  try { const result=await j('api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({get:['VOLUME']})});
++    const item=result.ok && Array.isArray(result.result) ? result.result[0] : null;
++    if(item && item.code===0 && Number.isInteger(item.value) && document.activeElement!==document.getElementById('volume')) document.getElementById('volume').value=item.value;
++  } catch(e) {}
++}
++readVolume();
+ document.getElementById('mapreq').onclick=async()=>{
+   const s=await j('api/state');
+   const frame = JSON.stringify({req_type:1,frame_type:'I',force_type:1,time:Date.now()});
