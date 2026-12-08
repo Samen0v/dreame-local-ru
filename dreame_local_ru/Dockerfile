@@ -13,3 +13,5 @@ RUN mkdir /tmp/upstream && curl -fsSL https://github.com/dwyschka/Dreame-local/a
 COPY run.sh /run.sh
 RUN sed -i 's/\r$//' /run.sh && chmod a+x /run.sh
 CMD [ "/run.sh" ]
+COPY volume.patch /tmp/volume.patch
+RUN cd /app && patch -p3 < /tmp/volume.patch && rm /tmp/volume.patch
