@@ -1,0 +1,191 @@
+diff --git a/dreame_local/app/web.py b/dreame_local/app/web.py
+index f50e79d..4acefdc 100644
+--- a/dreame_local/app/web.py
++++ b/dreame_local/app/web.py
+@@ -20,7 +20,7 @@ from device import Device, MODE, SUCTION, WATER, upload_root
+ log = logging.getLogger("web")
+ 
+ PAGE = """<!doctype html>
+-<html lang="de"><head><meta charset="utf-8">
++<html lang="ru"><head><meta charset="utf-8">
+ <meta http-equiv="cache-control" content="no-store">
+ <meta name="viewport" content="width=device-width,initial-scale=1">
+ <title>Dreame Local</title>
+@@ -40,27 +40,28 @@ input,select,textarea{font:inherit;padding:8px;border-radius:8px;border:1px soli
+ .off{color:#e55}.on{color:#3c5}
+ </style></head><body>
+ <h1>Dreame Local Cloud <small id="ver" style="font-size:.7rem;opacity:.6"></small></h1>
+-<div class="card"><span class="k">Verbindung</span><div class="v" id="conn">…</div>
++<div class="card"><span class="k">Подключение</span><div class="v" id="conn">…</div>
+ <div class="k" id="clients" style="margin-top:6px;text-transform:none;letter-spacing:0"></div></div>
+ <div class="grid" id="cards" style="margin-top:8px"></div>
+ <div class="row">
+-  <button data-cmd="start">Start</button>
+-  <button data-cmd="pause">Pause</button>
+-  <button data-cmd="stop">Stop</button>
+-  <button data-cmd="return_to_base">Zur Basis</button>
+-  <button data-cmd="locate">Finden</button>
++  <button data-cmd="start">Начать уборку</button>
++  <button data-cmd="pause">Пауза</button>
++  <button data-cmd="stop">Остановить</button>
++  <button data-cmd="return_to_base">На базу</button>
++  <button data-cmd="locate">Найти пылесос</button>
+ </div>
+ <div class="row">
+-  <select id="suction"><option value="">Saugstufe…</option><option>quiet</option><option>standard</option><option>strong</option><option>turbo</option></select>
+-  <select id="water"><option value="">Wassermenge…</option><option>low</option><option>medium</option><option>high</option></select>
+-  <select id="mode"><option value="">Modus…</option><option>sweeping</option><option>mopping</option><option>sweeping_and_mopping</option></select>
++  <select id="suction"><option value="">Мощность всасывания…</option><option value="quiet">Тихая</option><option value="standard">Стандартная</option><option value="strong">Сильная</option><option value="turbo">Турбо</option></select>
++  <select id="water"><option value="">Подача воды…</option><option value="low">Низкая</option><option value="medium">Средняя</option><option value="high">Высокая</option></select>
++  <select id="mode"><option value="">Тип уборки…</option><option value="sweeping">Сухая</option><option value="mopping">Влажная</option><option value="sweeping_and_mopping">Сухая и влажная</option><option value="mopping_after_sweeping">Влажная после сухой</option></select>
+ </div>
+-<div class="row"><button id="refresh">Aktualisieren</button>
+-<button id="mapreq">Karte anfordern</button>
+-<button id="mapcheck">Karte prüfen</button>
+-<a href="rooms" style="align-self:center">Karte &amp; Räume →</a></div>
++<div class="row"><button id="refresh">Обновить</button>
++<button id="mapreq">Запросить карту</button>
++<button id="mapcheck">Проверить карту</button>
++<a href="rooms" style="align-self:center">Карта и комнаты →</a></div>
++<p id="result" role="status" aria-live="polite"></p>
+ <pre id="log"></pre>
+-<h3 style="font-size:1rem">Diagnose</h3>
++<h3 style="font-size:1rem">Диагностика</h3>
+ <pre id="diag">…</pre>
+ <script>
+ async function j(p, opt){ const r = await fetch(p, opt); return r.json(); }
+@@ -70,28 +71,49 @@ async function tick(){
+     const s = await j('api/state?t=' + Date.now());
+     document.getElementById('ver').textContent = s.version ? 'v' + s.version : '';
+     document.getElementById('conn').innerHTML = s.online ? '<span class="on">online</span>' : '<span class="off">offline</span>';
+-    document.getElementById('clients').textContent = (s.clients || []).map(c => c.client_id).join(', ') || 'keine MQTT-Clients';
++    document.getElementById('clients').textContent = (s.clients || []).map(c => c.client_id).join(', ') || 'Пылесос не подключён';
+     document.getElementById('cards').innerHTML = [
+-      card('Akku', s.battery!=null ? s.battery+' %' : null),
+-      card('Status', s.state), card('Fehler', s.error||'–'),
+-      card('Fläche', s.cleaned_area), card('Zeit', s.cleaning_time!=null ? s.cleaning_time+' min' : null),
+-      card('Saugen', s.suction), card('Wasser', s.water), card('Modus', s.mode),
++      card('Заряд', s.battery!=null ? s.battery+' %' : null),
++      card('Состояние', s.state), card('Ошибка', s.error||'–'),
++      card('Площадь', s.cleaned_area), card('Время', s.cleaning_time!=null ? s.cleaning_time+' min' : null),
++      card('Мощность', s.suction), card('Вода', s.water), card('Тип уборки', s.mode),
+       card('Firmware', s.ver)
+     ].join('');
+     if(s.suction) document.getElementById('suction').value = s.suction;
+     if(s.water) document.getElementById('water').value = s.water;
+-    if(s.mode) document.getElementById('mode').value = s.mode;
++    const group = s.props && s.props.CLEANING_MODE;
++    if (Number.isInteger(group) && group >= 256) {
++      const bits = group & 3;
++      document.getElementById('mode').value = ({0:'sweeping_and_mopping',1:'mopping',2:'sweeping',3:'mopping_after_sweeping'})[bits];
++    } else if(s.mode) document.getElementById('mode').value = s.mode;
+     document.getElementById('log').textContent = JSON.stringify(s.props,null,1).slice(0,4000);
+-  } catch(e){ document.getElementById('conn').textContent = 'Add-on nicht erreichbar'; }
++  } catch(e){ document.getElementById('conn').textContent = 'Сервер недоступен'; }
+ }
+ document.querySelectorAll('button[data-cmd]').forEach(b=>b.onclick=async()=>{
+-  await j('api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:b.dataset.cmd})});
++  const output = document.getElementById('result');
++  output.textContent = 'Отправка команды…';
++  try {
++    const result = await j('api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:b.dataset.cmd})});
++    output.textContent = result.ok ? 'Команда принята пылесосом' : 'Команда не выполнена: ' + (result.error || 'нет ответа');
++  } catch (e) { output.textContent = 'Ошибка связи с локальным сервером'; }
+   setTimeout(tick,500);
+ });
+ for (const [id,prop] of [['suction','SUCTION_LEVEL'],['water','WATER_VOLUME'],['mode','CLEANING_MODE']]){
+   const el=document.getElementById(id);
+   el.onchange=async()=>{ if(!el.value) return;
+-    await j('api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({set:prop,value:el.value})});
++    let value = el.value;
++    if (prop === 'CLEANING_MODE') {
++      const state = await j('api/state?t=' + Date.now());
++      const group = state.props && state.props.CLEANING_MODE;
++      if (!Number.isInteger(group) || group < 256) {
++        alert('Не удалось прочитать текущий составной режим. Настройка не изменена.');
++        return;
++      }
++      const modes = {sweeping:2, mopping:1, sweeping_and_mopping:0, mopping_after_sweeping:3};
++      value = (group & ~3) | modes[value];
++    }
++    const result = await j('api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({set:prop,value})});
++    if (!result.ok) alert('Команда не выполнена: ' + (result.error || 'нет ответа'));
+     setTimeout(tick,500); };
+ }
+ document.getElementById('mapreq').onclick=async()=>{
+@@ -130,10 +152,10 @@ tick(); setInterval(tick, 3000);
+ 
+ 
+ ROOMS_PAGE = """<!doctype html>
+-<html lang="de"><head><meta charset="utf-8">
++<html lang="ru"><head><meta charset="utf-8">
+ <meta http-equiv="cache-control" content="no-store">
+ <meta name="viewport" content="width=device-width,initial-scale=1">
+-<title>Karte &amp; Räume – Dreame Local</title>
++<title>Карта и комнаты – Dreame Local</title>
+ <style>
+ :root{color-scheme:light dark}
+ body{font:14px/1.4 system-ui,sans-serif;margin:0;padding:16px;max-width:1200px}
+@@ -158,8 +180,8 @@ small{opacity:.7}
+ #hint{min-height:2.5em;opacity:.8}
+ #zonehint{min-height:2.5em;opacity:.8;margin-top:6px}
+ </style></head><body>
+-<h1>Karte &amp; Räume <small id="mapid"></small></h1>
+-<a href="./">← Zurück</a>
++<h1>Карта и комнаты <small id="mapid"></small></h1>
++<a href="./">← Назад</a>
+ <div class="editor">
+   <div class="mapwrap">
+     <img id="mapimg" alt="Karte">
+@@ -167,33 +189,33 @@ small{opacity:.7}
+   </div>
+   <div class="panel">
+     <div class="card"><div class="k">Status</div><div id="status">lade …</div></div>
+-    <div class="card"><div class="k">Räume</div><div id="roomlist"></div></div>
++    <div class="card"><div class="k">Комнаты</div><div id="roomlist"></div></div>
+     <div class="card">
+-      <div class="k">Zonen</div>
++      <div class="k">Зоны</div>
+       <div class="row">
+-        <button data-zone="nogo">Sperrzone</button>
+-        <button data-zone="nomop">Wisch-Verbot</button>
+-        <button data-zone="wall">Virtuelle Wand</button>
+-        <button data-zone="clean">Reinigungszone</button>
++        <button data-zone="nogo">Запретная зона</button>
++        <button data-zone="nomop">Запрет влажной уборки</button>
++        <button data-zone="wall">Виртуальная стена</button>
++        <button data-zone="clean">Зона уборки</button>
+       </div>
+       <div class="row">
+-        <button id="zoneSave">Zonen speichern</button>
+-        <button id="zoneClean" disabled>Bereich reinigen</button>
+-        <button id="zoneClear">Alle Zonen löschen</button>
++        <button id="zoneSave">Сохранить зоны</button>
++        <button id="zoneClean" disabled>Убрать зону</button>
++        <button id="zoneClear">Удалить все зоны</button>
+       </div>
+       <div id="zonehint"></div>
+     </div>
+     <div class="card">
+-      <div class="k">Aktionen</div>
+-      <button id="rename" disabled>Umbenennen</button>
+-      <button id="merge" disabled>Zusammenführen</button>
+-      <button id="split" disabled>Teilen</button>
+-      <button id="clean" disabled>Räume reinigen</button>
+-      <button id="reload">Aktualisieren</button>
++      <div class="k">Действия</div>
++      <button id="rename" disabled>Переименовать</button>
++      <button id="merge" disabled>Объединить</button>
++      <button id="split" disabled>Разделить</button>
++      <button id="clean" disabled>Убрать комнаты</button>
++      <button id="reload">Обновить</button>
+       <div class="row" style="margin-top:8px">
+-        <button id="request">Karte anfordern</button>
+-        <button id="backup">Karte sichern</button>
+-        <button id="fastmap">Schnellkartierung</button>
++        <button id="request">Запросить карту</button>
++        <button id="backup">Сохранить карту</button>
++        <button id="fastmap">Быстро построить карту</button>
+       </div>
+       <div id="hint"></div>
+     </div>
