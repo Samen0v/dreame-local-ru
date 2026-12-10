@@ -1,5 +1,5 @@
 name: Dreame Local RU
-version: "0.9.2-ru2"
+version: "0.9.2-ru3"
 slug: dreame_local_ru
 description: Локальный сервер Dreame с русским интерфейсом для Home Assistant.
 url: https://github.com/Samen0v/dreame-local-ru

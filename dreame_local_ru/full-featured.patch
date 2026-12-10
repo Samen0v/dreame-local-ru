@@ -1,0 +1,600 @@
+diff --git a/dreame_local/app/ha.py b/dreame_local/app/ha.py
+index 8f4f512..a81b9b3 100644
+--- a/dreame_local/app/ha.py
++++ b/dreame_local/app/ha.py
+@@ -64,6 +64,8 @@ class HaBridge:
+             f"{self.base}/select/suction/set",
+             f"{self.base}/select/water/set",
+             f"{self.base}/select/mode/set",
++            f"{self.base}/switch/+/set",
++            f"{self.base}/number/+/set",
+             f"{self.base}/button/+/press",
+         ):
+             client.subscribe(topic)
+@@ -82,6 +84,10 @@ class HaBridge:
+                 self._select("WATER_VOLUME", payload, WATER_NAMES)
+             elif topic.endswith("/select/mode/set"):
+                 self._select("CLEANING_MODE", payload, MODE_NAMES)
++            elif "/switch/" in topic and topic.endswith("/set"):
++                self._set_named(topic.split("/")[-2], payload)
++            elif "/number/" in topic and topic.endswith("/set"):
++                self._set_named(topic.split("/")[-2], payload)
+             elif "/button/" in topic and topic.endswith("/press"):
+                 name = topic.split("/")[-2]
+                 self._button(name)
+@@ -106,6 +112,20 @@ class HaBridge:
+     def _select(self, prop: str, payload: str, names: dict[int, str]) -> None:
+         import asyncio
+
++        if prop == "CLEANING_MODE":
++            modes = {
++                "sweeping_and_mopping": 0,
++                "mopping": 1,
++                "sweeping": 2,
++                "mopping_after_sweeping": 3,
++            }
++            current = self.dev.get(prop)
++            if payload not in modes or not isinstance(current, int) or current < 256:
++                log.warning("Составной режим уборки не прочитан; значение не изменено")
++                return
++            value = (current & ~3) | modes[payload]
++            asyncio.run_coroutine_threadsafe(self.dev.set_property(prop, value), self.loop)
++            return
+         rev = {v.lower(): k for k, v in names.items()}
+         if payload in rev:
+             asyncio.run_coroutine_threadsafe(self.dev.set_property(prop, rev[payload]), self.loop)
+@@ -113,10 +133,54 @@ class HaBridge:
+     def _button(self, name: str) -> None:
+         import asyncio
+
+-        actions = {"locate": "LOCATE", "auto_empty": "START_AUTO_EMPTY", "wash": "START_WASHING"}
++        actions = {
++            "locate": "LOCATE",
++            "auto_empty": "START_AUTO_EMPTY",
++            "wash": "START_WASHING",
++            "reset_main_brush": "RESET_MAIN_BRUSH",
++            "reset_side_brush": "RESET_SIDE_BRUSH",
++            "reset_filter": "RESET_FILTER",
++            "reset_sensor": "RESET_SENSOR",
++            "reset_tank_filter": "RESET_TANK_FILTER",
++            "reset_mop_pad": "RESET_MOP_PAD",
++            "reset_deodorizer": "RESET_DEODORIZER",
++        }
+         if name in actions:
+             asyncio.run_coroutine_threadsafe(self.dev.action(actions[name]), self.loop)
+
++    def _set_named(self, name: str, payload: str) -> None:
++        import asyncio
++
++        properties = {
++            "child_lock": "CHILD_LOCK", "carpet_boost": "CARPET_BOOST",
++            "carpet_recognition": "CARPET_RECOGNITION", "resume_cleaning": "RESUME_CLEANING",
++            "auto_mount_mop": "AUTO_MOUNT_MOP", "auto_water_refilling": "AUTO_WATER_REFILLING",
++            "auto_add_detergent": "AUTO_ADD_DETERGENT", "dnd": "DND",
++            "camera_light": "CAMERA_LIGHT", "volume": "VOLUME",
++            "drying_time": "DRYING_TIME", "mop_wash_level": "MOP_WASH_LEVEL",
++        }
++        prop = properties.get(name)
++        if not prop:
++            return
++        try:
++            value = int(payload)
++        except ValueError:
++            return
++        boolean = {
++            "child_lock", "carpet_boost", "carpet_recognition", "resume_cleaning",
++            "auto_mount_mop", "auto_water_refilling", "auto_add_detergent",
++            "dnd", "camera_light",
++        }
++        if name in boolean and value not in (0, 1):
++            return
++        if name == "volume" and not 0 <= value <= 100:
++            return
++        if name == "drying_time" and not 0 <= value <= 12:
++            return
++        if name == "mop_wash_level" and not 1 <= value <= 3:
++            return
++        asyncio.run_coroutine_threadsafe(self.dev.set_property(prop, value), self.loop)
++
+
+     # --------------------------------------------------------------- discovery
+     def _device_block(self) -> dict[str, Any]:
+@@ -163,22 +227,23 @@ class HaBridge:
+         )
+
+         sensors = {
+-            "battery": ("Batterie", "battery", "%", "battery"),
+-            "state_text": ("Status", "state", None, None),
+-            "error": ("Fehler", "error", None, None),
+-            "area": ("Gereinigte Fläche", "cleaned_area", "m²", None),
+-            "time": ("Reinigungszeit", "cleaning_time", "min", "duration"),
+-            "suction": ("Saugstufe", "suction", None, None),
+-            "water": ("Wassermenge", "water", None, None),
+-            "mode": ("Reinigungsmodus", "mode", None, None),
+-            "main_brush": ("Hauptbürste", "main_brush", "%", None),
+-            "side_brush": ("Seitenbürste", "side_brush", "%", None),
+-            "filter": ("Filter", "filter", "%", None),
+-            "sensor": ("Sensorreinigung", "sensor", "%", None),
+-            "total_area": ("Gesamtfläche", "total_area", None, None),
+-            "total_time": ("Gesamtzeit", "total_time", None, None),
+-            "total_count": ("Reinigungen", "total_count", None, None),
++            "battery": ("Заряд батареи", "battery", "%", "battery"),
++            "state_text": ("Состояние", "state", None, None),
++            "error": ("Ошибка", "error", None, None),
++            "area": ("Убранная площадь", "cleaned_area", "m²", None),
++            "time": ("Время уборки", "cleaning_time", "min", "duration"),
++            "suction": ("Мощность всасывания", "suction", None, None),
++            "water": ("Подача воды", "water", None, None),
++            "mode": ("Тип уборки", "mode", None, None),
++            "main_brush": ("Основная щётка", "main_brush", "%", None),
++            "side_brush": ("Боковая щётка", "side_brush", "%", None),
++            "filter": ("Фильтр", "filter", "%", None),
++            "sensor": ("Датчики", "sensor", "%", None),
++            "total_area": ("Общая площадь", "total_area", "m²", None),
++            "total_time": ("Общее время", "total_time", "min", "duration"),
++            "total_count": ("Количество уборок", "total_count", None, None),
+         }
++        props = self.dev.snapshot()["props"]
+         for obj, (name, key, unit, dclass) in sensors.items():
+             p: dict[str, Any] = {
+                 "name": name,
+@@ -194,10 +259,100 @@ class HaBridge:
+                 p["device_class"] = "battery"
+             cfg("sensor", obj, p)
+
++        # Safe, named MIoT sensors; skip identifiers and unset properties.
++        property_labels = {
++            "charging_status": ("Статус зарядки", None),
++            "off_peak_charging": ("Зарядка по расписанию", None),
++            "water_tank": ("Бак воды", None),
++            "task_status": ("Статус задачи", None),
++            "resume_cleaning": ("Продолжение уборки", None),
++            "carpet_boost": ("Усиление на коврах", None),
++            "cleaning_paused": ("Пауза уборки", None),
++            "faults": ("Неисправности", None),
++            "relocation_status": ("Локализация", None),
++            "ai_obstacle_detection": ("Распознавание препятствий", None),
++            "self_wash_base_status": ("Состояние станции", None),
++            "child_lock": ("Защита от детей", None),
++            "carpet_sensitivity": ("Чувствительность ковра", None),
++            "tight_mopping": ("Плотная уборка", None),
++            "y_clean": ("Y-образная уборка", None),
++            "carpet_recognition": ("Распознавание ковров", None),
++            "self_clean": ("Автоочистка", None),
++            "warn_status": ("Предупреждения", None),
++            "carpet_cleaning": ("Уборка ковров", None),
++            "auto_add_detergent": ("Автоподача моющего средства", None),
++            "save_water_tips": ("Экономия воды", None),
++            "drying_time": ("Время сушки", "min"),
++            "low_water_warning": ("Предупреждение о воде", None),
++            "auto_mount_mop": ("Установка швабры", None),
++            "mop_wash_level": ("Интенсивность мойки швабр", None),
++            "scheduled_clean": ("Расписание уборки", None),
++            "auto_water_refilling": ("Автодолив воды", None),
++            "mop_in_station": ("Швабра на станции", None),
++            "mop_pad_installed": ("Швабра установлена", None),
++            "drainage_status": ("Слив станции", None),
++            "cleaning_progress": ("Прогресс уборки", "%"),
++            "drying_progress": ("Прогресс сушки", "%"),
++            "dnd": ("Не беспокоить", None),
++            "dnd_start": ("Начало режима тишины", None),
++            "dnd_end": ("Конец режима тишины", None),
++            "volume": ("Громкость голоса", None),
++            "timezone": ("Часовой пояс", None),
++            "first_cleaning_date": ("Первая уборка", None),
++            "dust_collection": ("Сбор пыли", None),
++            "auto_empty_status": ("Статус автоопустошения", None),
++            "sensor_dirty_time_left": ("Ресурс датчиков (время)", "%"),
++            "silver_ion_left": ("Ресурс ионизатора", "%"),
++            "silver_ion_time_left": ("Ионизатор (время)", "%"),
++            "clean_water_tank_status": ("Чистая вода", None),
++            "ai_map_optimization_status": ("Оптимизация карты ИИ", None),
++            "lds_state": ("Лазерный датчик", None),
++            "cleangenius_mode": ("Режим CleanGenius", None),
++            "dnd_reduce_volume": ("Тихая речь ночью", None),
++            "deodorizer_time_left": ("Ресурс дезодоратора (время)", "%"),
++            "deodorizer_left": ("Ресурс дезодоратора", "%"),
++            "version": ("Версия прошивки", None),
++            "mcu_version": ("Версия контроллера", None),
++            "stream_status": ("Статус видео", None),
++            "camera_light_brightness": ("Яркость подсветки камеры", "%"),
++            "camera_light": ("Подсветка камеры", None),
++            "stream_vendor": ("Провайдер видео", None),
++        }
++        bool_props = {
++            "OFF_PEAK_CHARGING", "RESUME_CLEANING", "CARPET_BOOST", "CLEANING_PAUSED",
++            "AI_OBSTACLE_DETECTION", "CHILD_LOCK", "TIGHT_MOPPING", "Y_CLEAN",
++            "CARPET_RECOGNITION", "SELF_CLEAN", "AUTO_ADD_DETERGENT",
++            "LOW_WATER_WARNING", "AUTO_MOUNT_MOP", "AUTO_WATER_REFILLING",
++            "MOP_IN_STATION", "MOP_PAD_INSTALLED", "DND", "DUST_COLLECTION",
++            "CAMERA_LIGHT",
++        }
++        for prop, (name, unit) in property_labels.items():
++            value = props.get(prop.upper())
++            payload = {
++                "name": name,
++                "unique_id": f"{uid}_property_{prop}",
++                "state_topic": f"{self.base}/property/{prop}/state",
++                "value_template": "{{ value }}",
++            }
++            if prop.upper() in bool_props:
++                payload.update({"payload_on": "1", "payload_off": "0"})
++                component = "binary_sensor"
++            else:
++                component = "sensor"
++            if unit:
++                payload["unit_of_measurement"] = unit
++                if unit in ("%", "min", "m²", "раз"):
++                    payload["state_class"] = "measurement"
++            cfg(component, prop, payload)
++            if value is not None:
++                self.client.publish(
++                    f"{self.base}/property/{prop}/state", str(value), retain=True
++                )
++
+         for obj, name, options, topic in (
+-            ("suction", "Saugstufe", [v.lower() for v in SUCTION_NAMES.values() if v != "UNKNOWN"], "suction"),
+-            ("water", "Wassermenge", [v.lower() for v in WATER_NAMES.values() if v != "UNKNOWN"], "water"),
+-            ("mode", "Modus", [v.lower() for v in MODE_NAMES.values() if v != "UNKNOWN"], "mode"),
++            ("suction", "Мощность всасывания", [v.lower() for v in SUCTION_NAMES.values() if v != "UNKNOWN"], "suction"),
++            ("water", "Подача воды", [v.lower() for v in WATER_NAMES.values() if v != "UNKNOWN"], "water"),
++            ("mode", "Тип уборки", ["sweeping", "mopping", "sweeping_and_mopping", "mopping_after_sweeping"], "mode"),
+         ):
+             cfg(
+                 "select",
+@@ -211,7 +366,57 @@ class HaBridge:
+                 },
+             )
+
+-        for obj, name in (("locate", "Roboter finden"), ("auto_empty", "Absaugen"), ("wash", "Mopp waschen")):
++        switch_options = (
++            ("child_lock", "Защита от детей", "CHILD_LOCK"),
++            ("carpet_boost", "Усиление на коврах", "CARPET_BOOST"),
++            ("carpet_recognition", "Распознавание ковров", "CARPET_RECOGNITION"),
++            ("resume_cleaning", "Продолжение уборки", "RESUME_CLEANING"),
++            ("auto_mount_mop", "Автоустановка швабры", "AUTO_MOUNT_MOP"),
++            ("auto_water_refilling", "Автодолив воды", "AUTO_WATER_REFILLING"),
++            ("auto_add_detergent", "Автоподача моющего средства", "AUTO_ADD_DETERGENT"),
++            ("dnd", "Не беспокоить", "DND"),
++            ("camera_light", "Подсветка камеры", "CAMERA_LIGHT"),
++        )
++        for obj, name, prop in switch_options:
++            cfg("switch", obj, {
++                "name": name,
++                "unique_id": f"{uid}_switch_{obj}",
++                "state_topic": f"{self.base}/property/{prop.lower()}/state",
++                "command_topic": f"{self.base}/switch/{obj}/set",
++                "payload_on": "1",
++                "payload_off": "0",
++                "value_template": "{{ value }}",
++            })
++
++        number_options = (
++            ("volume", "Громкость голоса", "VOLUME", 0, 100),
++            ("drying_time", "Время сушки", "DRYING_TIME", 0, 12),
++            ("mop_wash_level", "Интенсивность мойки швабр", "MOP_WASH_LEVEL", 1, 3),
++        )
++        for obj, name, prop, minimum, maximum in number_options:
++            cfg("number", obj, {
++                "name": name,
++                "unique_id": f"{uid}_number_{obj}",
++                "state_topic": f"{self.base}/property/{prop.lower()}/state",
++                "command_topic": f"{self.base}/number/{obj}/set",
++                "min": minimum,
++                "max": maximum,
++                "step": 1,
++                "mode": "slider",
++            })
++
++        for obj, name in (
++            ("locate", "Найти пылесос"),
++            ("auto_empty", "Опустошить пылесборник"),
++            ("wash", "Промыть швабры"),
++            ("reset_main_brush", "Сбросить ресурс основной щётки"),
++            ("reset_side_brush", "Сбросить ресурс боковой щётки"),
++            ("reset_filter", "Сбросить ресурс фильтра"),
++            ("reset_sensor", "Сбросить ресурс датчиков"),
++            ("reset_tank_filter", "Сбросить ресурс фильтра бака"),
++            ("reset_mop_pad", "Сбросить ресурс швабры"),
++            ("reset_deodorizer", "Сбросить ресурс дезодоратора"),
++        ):
+             cfg(
+                 "button",
+                 obj,
+@@ -253,4 +458,21 @@ class HaBridge:
+         }
+         for obj, value in values.items():
+             c.publish(f"{self.base}/sensor/{obj}/state", "" if value is None else str(value), retain=True)
++        props = s.get("props", {})
++        for prop, value in props.items():
++            if value is not None:
++                c.publish(f"{self.base}/property/{prop.lower()}/state", str(value), retain=True)
++        # CLEANING_MODE contains mode flags in the low bits and additional
++        # firmware flags above them on this model. Publish the user-facing
++        # selector value from only the mode bits.
++        compound_mode = props.get("CLEANING_MODE")
++        if isinstance(compound_mode, int) and compound_mode >= 256:
++            mode_name = {
++                0: "sweeping_and_mopping",
++                1: "mopping",
++                2: "sweeping",
++                3: "mopping_after_sweeping",
++            }.get(compound_mode & 3)
++            if mode_name:
++                c.publish(f"{self.base}/sensor/mode/state", mode_name, retain=True)
+         c.publish(f"{self.base}/availability", "online" if s["online"] else "offline", retain=True)
+diff --git a/dreame_local/app/web.py b/dreame_local/app/web.py
+index f50e79d..4c63c29 100644
+--- a/dreame_local/app/web.py
++++ b/dreame_local/app/web.py
+@@ -20,7 +20,7 @@ from device import Device, MODE, SUCTION, WATER, upload_root
+ log = logging.getLogger("web")
+
+ PAGE = """<!doctype html>
+-<html lang="de"><head><meta charset="utf-8">
++<html lang="ru"><head><meta charset="utf-8">
+ <meta http-equiv="cache-control" content="no-store">
+ <meta name="viewport" content="width=device-width,initial-scale=1">
+ <title>Dreame Local</title>
+@@ -39,28 +39,56 @@ pre{background:#8881;padding:10px;border-radius:10px;overflow:auto;font-size:12p
+ input,select,textarea{font:inherit;padding:8px;border-radius:8px;border:1px solid #8886;background:transparent}
+ .off{color:#e55}.on{color:#3c5}
+ </style></head><body>
+-<h1>Dreame Local Cloud <small id="ver" style="font-size:.7rem;opacity:.6"></small></h1>
+-<div class="card"><span class="k">Verbindung</span><div class="v" id="conn">…</div>
++<h1>Dreame Local RU <small id="ver" style="font-size:.7rem;opacity:.6"></small></h1>
++<div class="card"><span class="k">Подключение</span><div class="v" id="conn">…</div>
+ <div class="k" id="clients" style="margin-top:6px;text-transform:none;letter-spacing:0"></div></div>
+ <div class="grid" id="cards" style="margin-top:8px"></div>
+ <div class="row">
+-  <button data-cmd="start">Start</button>
+-  <button data-cmd="pause">Pause</button>
+-  <button data-cmd="stop">Stop</button>
+-  <button data-cmd="return_to_base">Zur Basis</button>
+-  <button data-cmd="locate">Finden</button>
++  <button data-cmd="start">Начать уборку</button>
++  <button data-cmd="pause">Пауза</button>
++  <button data-cmd="stop">Остановить</button>
++  <button data-cmd="return_to_base">На базу</button>
++  <button data-cmd="locate">Найти пылесос</button>
+ </div>
+ <div class="row">
+-  <select id="suction"><option value="">Saugstufe…</option><option>quiet</option><option>standard</option><option>strong</option><option>turbo</option></select>
+-  <select id="water"><option value="">Wassermenge…</option><option>low</option><option>medium</option><option>high</option></select>
+-  <select id="mode"><option value="">Modus…</option><option>sweeping</option><option>mopping</option><option>sweeping_and_mopping</option></select>
++  <select id="suction"><option value="">Мощность всасывания…</option><option value="quiet">Тихая</option><option value="standard">Стандартная</option><option value="strong">Сильная</option><option value="turbo">Турбо</option></select>
++  <select id="water"><option value="">Подача воды…</option><option value="low">Низкая</option><option value="medium">Средняя</option><option value="high">Высокая</option></select>
++  <select id="mode"><option value="">Тип уборки…</option><option value="sweeping">Сухая</option><option value="mopping">Влажная</option><option value="sweeping_and_mopping">Сухая и влажная</option><option value="mopping_after_sweeping">Влажная после сухой</option></select>
+ </div>
+-<div class="row"><button id="refresh">Aktualisieren</button>
+-<button id="mapreq">Karte anfordern</button>
+-<button id="mapcheck">Karte prüfen</button>
+-<a href="rooms" style="align-self:center">Karte &amp; Räume →</a></div>
++<div class="row">
++  <label for="volume">Громкость речи</label><input id="volume" type="range" min="0" max="100" step="1" style="width:150px"><output id="volumeValue"></output>
++  <button id="volumeSave">Сохранить</button>
++  <label><input id="childLock" type="checkbox"> Защита от детей</label>
++  <label><input id="carpetBoost" type="checkbox"> Усиление на коврах</label>
++  <label><input id="carpetRecognition" type="checkbox"> Ковры</label>
++</div>
++<div class="row">
++  <label><input id="resumeCleaning" type="checkbox"> Продолжать уборку</label>
++  <label><input id="autoMountMop" type="checkbox"> Автоустановка швабры</label>
++  <label><input id="autoWaterRefilling" type="checkbox"> Автодолив воды</label>
++  <label><input id="autoDetergent" type="checkbox"> Моющее средство</label>
++  <label><input id="dnd" type="checkbox"> Не беспокоить</label>
++  <label><input id="tightMopping" type="checkbox"> Плотная мойка</label>
++  <label><input id="yClean" type="checkbox"> Y-маршрут</label>
++  <label><input id="carpetCleaning" type="checkbox"> Уборка ковров</label>
++  <label><input id="saveWater" type="checkbox"> Экономия воды</label>
++</div>
++<div class="row">
++  <button id="autoempty">Опустошить пылесборник</button>
++  <button id="wash">Промыть швабры</button>
++  <button id="resetBrush">Сбросить ресурс основной щётки</button>
++  <button id="resetSide">Сбросить ресурс боковой щётки</button>
++  <button id="resetFilter">Сбросить ресурс фильтра</button>
++  <label for="drying">Сушка, ч</label><input id="drying" type="number" min="0" max="12" step="1" style="width:4em">
++  <button id="dryingSave">Сохранить</button>
++</div>
++<div class="row"><button id="refresh">Обновить</button>
++<button id="mapreq">Запросить карту</button>
++<button id="mapcheck">Проверить карту</button>
++<a href="rooms" style="align-self:center">Карта и комнаты →</a></div>
++<p id="result" role="status" aria-live="polite"></p>
+ <pre id="log"></pre>
+-<h3 style="font-size:1rem">Diagnose</h3>
++<h3 style="font-size:1rem">Диагностика</h3>
+ <pre id="diag">…</pre>
+ <script>
+ async function j(p, opt){ const r = await fetch(p, opt); return r.json(); }
+@@ -70,28 +98,81 @@ async function tick(){
+     const s = await j('api/state?t=' + Date.now());
+     document.getElementById('ver').textContent = s.version ? 'v' + s.version : '';
+     document.getElementById('conn').innerHTML = s.online ? '<span class="on">online</span>' : '<span class="off">offline</span>';
+-    document.getElementById('clients').textContent = (s.clients || []).map(c => c.client_id).join(', ') || 'keine MQTT-Clients';
++    document.getElementById('clients').textContent = (s.clients || []).map(c => c.client_id).join(', ') || 'Пылесос не подключён';
+     document.getElementById('cards').innerHTML = [
+-      card('Akku', s.battery!=null ? s.battery+' %' : null),
+-      card('Status', s.state), card('Fehler', s.error||'–'),
+-      card('Fläche', s.cleaned_area), card('Zeit', s.cleaning_time!=null ? s.cleaning_time+' min' : null),
+-      card('Saugen', s.suction), card('Wasser', s.water), card('Modus', s.mode),
+-      card('Firmware', s.ver)
++      card('Заряд', s.battery!=null ? s.battery+' %' : null),
++      card('Состояние', ({SWEEPING:'Уборка',MOPPING:'Мытьё пола',SWEEPING_AND_MOPPING:'Сухая и влажная уборка',IDLE:'Ожидание',PAUSED:'Пауза',RETURNING:'Возврат на станцию',CHARGING:'Зарядка',CHARGING_COMPLETED:'Заряжен',WASHING:'Мойка швабр',DRYING:'Сушка',ERROR:'Ошибка'})[s.state]||s.state),
++      card('Ошибка', s.error||'Нет'),
++      card('Площадь', s.cleaned_area), card('Время', s.cleaning_time!=null ? s.cleaning_time+' мин' : null),
++      card('Мощность', ({quiet:'Тихая',standard:'Стандартная',strong:'Сильная',turbo:'Турбо'})[s.suction]||s.suction),
++      card('Вода', ({low:'Низкая',medium:'Средняя',high:'Высокая'})[s.water]||s.water),
++      card('Тип уборки', ({sweeping:'Сухая',mopping:'Влажная',sweeping_and_mopping:'Сухая и влажная',mopping_after_sweeping:'Сначала сухая, затем влажная'})[s.mode]||s.mode),
++      card('Ход уборки', s.props.CLEANING_PROGRESS!=null ? s.props.CLEANING_PROGRESS+' %' : null),
++      card('Прошивка', s.ver)
+     ].join('');
+     if(s.suction) document.getElementById('suction').value = s.suction;
+     if(s.water) document.getElementById('water').value = s.water;
+-    if(s.mode) document.getElementById('mode').value = s.mode;
++    const group = s.props && s.props.CLEANING_MODE;
++    if (Number.isInteger(group) && group >= 256) {
++      const bits = group & 3;
++      document.getElementById('mode').value = ({0:'sweeping_and_mopping',1:'mopping',2:'sweeping',3:'mopping_after_sweeping'})[bits];
++    } else if(s.mode) document.getElementById('mode').value = s.mode;
++    if (document.activeElement !== document.getElementById('volume')) document.getElementById('volume').value = s.props.VOLUME ?? 0;
++    document.getElementById('volumeValue').textContent = (s.props.VOLUME ?? 0) + '%';
++    for (const [id,key] of [['childLock','CHILD_LOCK'],['carpetBoost','CARPET_BOOST'],['carpetRecognition','CARPET_RECOGNITION'],['resumeCleaning','RESUME_CLEANING'],['autoMountMop','AUTO_MOUNT_MOP'],['autoWaterRefilling','AUTO_WATER_REFILLING'],['autoDetergent','AUTO_ADD_DETERGENT'],['dnd','DND'],['tightMopping','TIGHT_MOPPING'],['yClean','Y_CLEAN'],['carpetCleaning','CARPET_CLEANING'],['saveWater','SAVE_WATER_TIPS']]) {
++      const input = document.getElementById(id);
++      if (document.activeElement !== input && s.props[key] != null) input.checked = !!Number(s.props[key]);
++    }
++    if (document.activeElement !== document.getElementById('drying') && s.props.DRYING_TIME != null) document.getElementById('drying').value = s.props.DRYING_TIME;
+     document.getElementById('log').textContent = JSON.stringify(s.props,null,1).slice(0,4000);
+-  } catch(e){ document.getElementById('conn').textContent = 'Add-on nicht erreichbar'; }
++  } catch(e){ document.getElementById('conn').textContent = 'Сервер недоступен'; }
++}
++document.getElementById('volume').oninput=e=>document.getElementById('volumeValue').textContent=e.target.value+'%';
++async function setProp(prop,value,output){
++  output.textContent='Отправка…';
++  try {
++    const result=await j('api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({set:prop,value})});
++    output.textContent=result.ok?'Настройка сохранена':'Ошибка: '+(result.error||'нет ответа');
++    setTimeout(tick,500);
++  } catch(e){output.textContent='Сервер недоступен';}
++}
++document.getElementById('volumeSave').onclick=()=>setProp('VOLUME',Number(document.getElementById('volume').value),document.getElementById('result'));
++document.getElementById('dryingSave').onclick=()=>setProp('DRYING_TIME',Number(document.getElementById('drying').value),document.getElementById('result'));
++for(const [id,prop] of [['childLock','CHILD_LOCK'],['carpetBoost','CARPET_BOOST'],['carpetRecognition','CARPET_RECOGNITION'],['resumeCleaning','RESUME_CLEANING'],['autoMountMop','AUTO_MOUNT_MOP'],['autoWaterRefilling','AUTO_WATER_REFILLING'],['autoDetergent','AUTO_ADD_DETERGENT'],['dnd','DND'],['tightMopping','TIGHT_MOPPING'],['yClean','Y_CLEAN'],['carpetCleaning','CARPET_CLEANING'],['saveWater','SAVE_WATER_TIPS']]){
++  document.getElementById(id).onchange=e=>setProp(prop,e.target.checked?1:0,document.getElementById('result'));
++}
++document.getElementById('autoempty').onclick=()=>j('api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'auto_empty'})}).then(r=>document.getElementById('result').textContent=r.ok?'Команда отправлена':(r.error||'Ошибка'));
++document.getElementById('wash').onclick=()=>j('api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'wash'})}).then(r=>document.getElementById('result').textContent=r.ok?'Команда отправлена':(r.error||'Ошибка'));
++for(const [id,action] of [['resetBrush','reset_main_brush'],['resetSide','reset_side_brush'],['resetFilter','reset_filter']]){
++  document.getElementById(id).onclick=async()=>{if(!confirm('Сбрасывать счётчик только после обслуживания детали. Продолжить?'))return;
++    const r=await j('api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})});
++    document.getElementById('result').textContent=r.ok?'Счётчик сброшен':(r.error||'Ошибка');};
+ }
+ document.querySelectorAll('button[data-cmd]').forEach(b=>b.onclick=async()=>{
+-  await j('api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:b.dataset.cmd})});
++  const output = document.getElementById('result');
++  output.textContent = 'Отправка команды…';
++  try {
++    const result = await j('api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:b.dataset.cmd})});
++    output.textContent = result.ok ? 'Команда принята пылесосом' : 'Команда не выполнена: ' + (result.error || 'нет ответа');
++  } catch (e) { output.textContent = 'Ошибка связи с локальным сервером'; }
+   setTimeout(tick,500);
+ });
+ for (const [id,prop] of [['suction','SUCTION_LEVEL'],['water','WATER_VOLUME'],['mode','CLEANING_MODE']]){
+   const el=document.getElementById(id);
+   el.onchange=async()=>{ if(!el.value) return;
+-    await j('api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({set:prop,value:el.value})});
++    let value = el.value;
++    if (prop === 'CLEANING_MODE') {
++      const state = await j('api/state?t=' + Date.now());
++      const group = state.props && state.props.CLEANING_MODE;
++      if (!Number.isInteger(group) || group < 256) {
++        alert('Не удалось прочитать текущий составной режим. Настройка не изменена.');
++        return;
++      }
++      const modes = {sweeping:2, mopping:1, sweeping_and_mopping:0, mopping_after_sweeping:3};
++      value = (group & ~3) | modes[value];
++    }
++    const result = await j('api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({set:prop,value})});
++    if (!result.ok) alert('Команда не выполнена: ' + (result.error || 'нет ответа'));
+     setTimeout(tick,500); };
+ }
+ document.getElementById('mapreq').onclick=async()=>{
+@@ -130,10 +211,10 @@ tick(); setInterval(tick, 3000);
+
+
+ ROOMS_PAGE = """<!doctype html>
+-<html lang="de"><head><meta charset="utf-8">
++<html lang="ru"><head><meta charset="utf-8">
+ <meta http-equiv="cache-control" content="no-store">
+ <meta name="viewport" content="width=device-width,initial-scale=1">
+-<title>Karte &amp; Räume – Dreame Local</title>
++<title>Карта и комнаты – Dreame Local</title>
+ <style>
+ :root{color-scheme:light dark}
+ body{font:14px/1.4 system-ui,sans-serif;margin:0;padding:16px;max-width:1200px}
+@@ -158,8 +239,8 @@ small{opacity:.7}
+ #hint{min-height:2.5em;opacity:.8}
+ #zonehint{min-height:2.5em;opacity:.8;margin-top:6px}
+ </style></head><body>
+-<h1>Karte &amp; Räume <small id="mapid"></small></h1>
+-<a href="./">← Zurück</a>
++<h1>Карта и комнаты <small id="mapid"></small></h1>
++<a href="./">← Назад</a>
+ <div class="editor">
+   <div class="mapwrap">
+     <img id="mapimg" alt="Karte">
+@@ -167,33 +248,33 @@ small{opacity:.7}
+   </div>
+   <div class="panel">
+     <div class="card"><div class="k">Status</div><div id="status">lade …</div></div>
+-    <div class="card"><div class="k">Räume</div><div id="roomlist"></div></div>
++    <div class="card"><div class="k">Комнаты</div><div id="roomlist"></div></div>
+     <div class="card">
+-      <div class="k">Zonen</div>
++      <div class="k">Зоны</div>
+       <div class="row">
+-        <button data-zone="nogo">Sperrzone</button>
+-        <button data-zone="nomop">Wisch-Verbot</button>
+-        <button data-zone="wall">Virtuelle Wand</button>
+-        <button data-zone="clean">Reinigungszone</button>
++        <button data-zone="nogo">Запретная зона</button>
++        <button data-zone="nomop">Запрет влажной уборки</button>
++        <button data-zone="wall">Виртуальная стена</button>
++        <button data-zone="clean">Зона уборки</button>
+       </div>
+       <div class="row">
+-        <button id="zoneSave">Zonen speichern</button>
+-        <button id="zoneClean" disabled>Bereich reinigen</button>
+-        <button id="zoneClear">Alle Zonen löschen</button>
++        <button id="zoneSave">Сохранить зоны</button>
++        <button id="zoneClean" disabled>Убрать зону</button>
++        <button id="zoneClear">Удалить все зоны</button>
+       </div>
+       <div id="zonehint"></div>
+     </div>
+     <div class="card">
+-      <div class="k">Aktionen</div>
+-      <button id="rename" disabled>Umbenennen</button>
+-      <button id="merge" disabled>Zusammenführen</button>
+-      <button id="split" disabled>Teilen</button>
+-      <button id="clean" disabled>Räume reinigen</button>
+-      <button id="reload">Aktualisieren</button>
++      <div class="k">Действия</div>
++      <button id="rename" disabled>Переименовать</button>
++      <button id="merge" disabled>Объединить</button>
++      <button id="split" disabled>Разделить</button>
++      <button id="clean" disabled>Убрать комнаты</button>
++      <button id="reload">Обновить</button>
+       <div class="row" style="margin-top:8px">
+-        <button id="request">Karte anfordern</button>
+-        <button id="backup">Karte sichern</button>
+-        <button id="fastmap">Schnellkartierung</button>
++        <button id="request">Запросить карту</button>
++        <button id="backup">Сохранить карту</button>
++        <button id="fastmap">Быстро построить карту</button>
+       </div>
+       <div id="hint"></div>
+     </div>
+@@ -970,7 +1051,20 @@ class Web:
+         try:
+             if "action" in body:
+                 action = str(body["action"])
+-                res = await self.dev.action("charge" if action == "return_to_base" else action)
++                actions = {
++                    "auto_empty": "START_AUTO_EMPTY",
++                    "wash": "START_WASHING",
++                    "reset_main_brush": "RESET_MAIN_BRUSH",
++                    "reset_side_brush": "RESET_SIDE_BRUSH",
++                    "reset_filter": "RESET_FILTER",
++                    "reset_sensor": "RESET_SENSOR",
++                    "reset_tank_filter": "RESET_TANK_FILTER",
++                    "reset_mop_pad": "RESET_MOP_PAD",
++                    "reset_deodorizer": "RESET_DEODORIZER",
++                }
++                res = await self.dev.action(
++                    actions.get(action, "charge" if action == "return_to_base" else action)
++                )
+             elif "method" in body:
+                 res = await self.dev.send(str(body["method"]), body.get("params"))
+             elif "set" in body:
